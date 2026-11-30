@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>کوییز ایران</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#14102e;--card:#221a4d;--card2:#2f2466;--tx:#f4f0ff;--mu:#a99fd8;--acc:#ffcf3f;--acc2:#7c5cff;--ok:#3be3b0;--bad:#ff5c8a}
+:root[data-t=light]{--bg:#f3f0ff;--card:#fff;--card2:#e9e4ff;--tx:#1d1646;--mu:#6b62a0}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,Tahoma,sans-serif;min-height:100vh;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);overflow-x:hidden}
+.bg{position:fixed;inset:0;z-index:-1;overflow:hidden}
+.bg i{position:absolute;width:260px;height:260px;border-radius:50%;filter:blur(70px);opacity:.35;animation:float 14s ease-in-out infinite alternate}
+.bg i:nth-child(1){background:var(--acc2);top:-60px;right:-60px}
+.bg i:nth-child(2){background:#ff5ca8;bottom:-80px;left:-60px;animation-delay:-5s}
+.bg i:nth-child(3){background:var(--acc);top:45%;left:30%;width:160px;height:160px;opacity:.15;animation-delay:-9s}
+@keyframes float{to{transform:translate(40px,50px) scale(1.2)}}
+#app{max-width:520px;margin:0 auto;padding:18px 16px 80px}
+.view{display:flex;flex-direction:column;gap:14px;animation:up .45s cubic-bezier(.2,.8,.2,1)}
+@keyframes up{from{opacity:0;transform:translateY(18px)}}
+.center{min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+.logo{font-size:72px;animation:bounce 1.6s ease-in-out infinite}
+@keyframes bounce{50%{transform:translateY(-12px) scale(1.08)}}
+h1{font-size:26px;font-weight:900}h2{font-size:20px;font-weight:900}
+.mu,small,label{color:var(--mu);font-size:13px}
+.card{background:var(--card);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 8px 24px #0003}
+button{font:inherit;color:inherit;border:0;border-radius:14px;padding:13px 16px;background:var(--card2);cursor:pointer;transition:transform .12s,filter .12s}
+button:active{transform:scale(.95)}
+.btn{background:linear-gradient(135deg,var(--acc2),#ff5ca8);color:#fff;font-weight:700}
+.gold{background:var(--acc);color:#2a1d00;font-weight:900}
+.ghost{background:transparent;border:1px solid var(--card2)}
+.red{background:var(--bad);color:#3d0016}
+input,textarea,select{font:inherit;color:inherit;background:var(--card2);border:0;border-radius:12px;padding:12px;width:100%}
+textarea{resize:vertical}
+.top{display:flex;align-items:center;gap:10px}.top button{padding:8px 14px}
+.hero{align-items:center;text-align:center;background:linear-gradient(160deg,var(--card),var(--card2))}
+.avatar{font-size:56px;width:96px;height:96px;border-radius:50%;display:grid;place-items:center;background:var(--bg);position:relative;animation:pulse 2.4s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 #ffcf3f88}70%{box-shadow:0 0 0 18px #ffcf3f00}100%{box-shadow:0 0 0 0 #ffcf3f00}}
+.lv{background:var(--acc);color:#2a1d00;border-radius:20px;padding:3px 12px;font-weight:900;font-size:13px}
+.xp{width:100%;height:10px;background:var(--bg);border-radius:10px;overflow:hidden}
+.xp i{display:block;height:100%;background:linear-gradient(90deg,var(--acc2),var(--acc));border-radius:10px;animation:grow 1s ease-out}
+@keyframes grow{from{width:0}}
+.stats{display:flex;gap:10px;width:100%}.stats div{flex:1;background:var(--bg);border-radius:14px;padding:10px;font-weight:700}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid button{padding:18px 10px;font-size:15px;font-weight:700}
+.avs{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.av{font-size:26px;padding:8px}.av.on{outline:3px solid var(--acc);background:var(--card)}
+.tabs{display:flex;gap:8px}.tab{flex:1;padding:10px}.tab.on{background:var(--acc2);color:#fff}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between}.row button{padding:8px 12px;font-size:13px}
+ol{padding-right:20px;font-size:14px;color:var(--mu)}li.c{color:var(--ok);font-weight:700}
+#toast{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:10px 18px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
+#toast.on{opacity:1}
+#th{position:fixed;bottom:16px;left:16px;border-radius:50%;width:44px;height:44px;padding:0;font-size:20px;background:var(--card);z-index:5}
+summary{cursor:pointer;color:var(--mu)}
+</style>
+</head>
+<body>
+<div class="bg"><i></i><i></i><i></i></div>
+<div id="app"></div><div id="toast"></div>
+<button id="th" onclick="theme()">🌓</button>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const $ = id => document.getElementById(id);
+const app = $('app');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fa = n => Number(n).toLocaleString('fa-IR');
+const TOPIC = { gaming: '🎮 گیم', culture: '🎭 فرهنگ', english: '🔤 زبان انگلیسی', history: '📜 تاریخ', general: '🧠 اطلاعات عمومی', iran: '🏛️ تاریخ ایران باستان' };
+const _sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+const REF = (_sp && _sp.startsWith('ref_')) ? _sp.slice(4) : new URLSearchParams(location.search).get('ref');
+let S = { me: null, view: 'load', tab: 'q', topic: 'gaming', page: 0, edit: null, qs: [] };
+
+try { document.documentElement.dataset.t = localStorage.getItem('t') || (tg && tg.colorScheme) || 'dark'; } catch { }
+function theme() {
+  const t = document.documentElement.dataset.t === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.t = t;
+  try { localStorage.setItem('t', t); } catch { }
+}
+document.addEventListener('click', e => { if (e.target.closest('button')) { try { tg.HapticFeedback.impactOccurred('light'); } catch { } } });
+let tt;
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => el.classList.remove('on'), 2400); }
+
+async function api(p, m = 'GET', b) {
+  const r = await fetch(p, { method: m, headers: { 'Authorization': 'tma ' + (tg ? tg.initData : ''), 'Content-Type': 'application/json' }, body: m === 'GET' ? undefined : JSON.stringify(b || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || 'خطا'), { status: r.status, data: j });
+  return j;
+}
+async function load() {
+  go('load');
+  try {
+    S.me = await api('/api/me', 'POST', { ref: REF });
+    go(S.me.missing.length && !S.me.isAdmin ? 'gate' : 'home');
+  } catch (e) {
+    if (e.status === 403 && e.data.error === 'banned') { S.until = e.data.until; go('banned'); }
+    else { S.err = e.status === 401 ? 'این برنامه رو از داخل تلگرام باز کن.' : e.message; go('err'); }
+  }
+}
+function go(v) {
+  S.view = v;
+  if (v === 'profile') { S.av = S.me.player.avatar; S.pn = S.me.player.name; }
+  render();
+}
+
+function render() {
+  const v = S.view; let h = '';
+  if (v === 'load') h = '<div class="center"><div class="logo">🏆</div><p class="mu">در حال ورود…</p></div>';
+  else if (v === 'err') h = `<div class="center"><div class="logo">😕</div><p>${esc(S.err)}</p><button class="btn" onclick="load()">تلاش دوباره</button></div>`;
+  else if (v === 'banned') h = `<div class="center"><div class="logo">🚫</div><h2>حساب شما محدود شده</h2><p class="mu">${S.until ? 'تا ' + new Date(S.until).toLocaleString('fa-IR') : 'برای همیشه'}</p></div>`;
+  else if (v === 'gate') h = gate();
+  else if (v === 'home') h = home();
+  else if (v === 'profile') h = profile();
+  else if (v === 'admin') h = admin();
+  app.innerHTML = `<div class="view">${h}</div>`;
+  if (v === 'admin') drawTab();
+}
+
+function gate() {
+  return `<div class="center"><div class="logo">📢</div><h2>برای شروع عضو چنل‌ها شو</h2>
+  <div class="card" style="width:100%">${S.me.missing.map(u => `<div class="row"><b dir="ltr">${esc(u)}</b><button class="gold" onclick="openCh('${esc(u)}')">عضویت</button></div>`).join('')}</div>
+  <button class="btn" onclick="load()">✅ عضو شدم، بررسی کن</button></div>`;
+}
+function openCh(u) {
+  const url = 'https://t.me/' + u.replace('@', '');
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url, '_blank');
+}
+function home() {
+  const m = S.me.player, L = m.level, lo = (L - 1) * (L - 1) * 50, hi = L * L * 50, pc = Math.min(100, Math.round((m.xp - lo) / (hi - lo) * 100));
+  const warn = S.me.isAdmin && S.me.missing.length ? `<div class="card"><small>⚠️ تو عضو این چنل‌ها نیستی (ادمین مستثناست): ${S.me.missing.map(esc).join('، ')}</small></div>` : '';
+  return `${warn}<div class="card hero"><div class="avatar">${m.avatar}</div><h1>${esc(m.name)}</h1><span class="lv">لول ${fa(L)}</span>
+  <div class="xp"><i style="width:${pc}%"></i></div><small>${fa(m.xp)} / ${fa(hi)} XP</small>
+  <div class="stats"><div>🏆 ${fa(m.cups)}</div><div>🪙 ${fa(m.coins)}</div><div>✅ ${fa(m.wins)}</div></div></div>
+  <div class="grid"><button class="btn" onclick="soon()">👥 بازی دوستانه</button><button class="btn" onclick="soon()">🎲 بازی تصادفی</button>
+  <button onclick="go('profile')">👤 پروفایل</button><button onclick="soon()">🏅 رتبه‌بندی</button></div>
+  <div class="card"><b>🎁 دعوت دوستان</b><small>برای هر دوستی که با لینک تو وارد بشه و عضو چنل‌ها بشه ${fa(S.me.reward)} سکه می‌گیری · دعوت‌های موفق: ${fa(m.refs)}</small>
+  <div class="row"><button class="gold" onclick="shareRef()">ارسال لینک</button><button onclick="copyRef()">کپی لینک</button></div></div>
+  ${S.me.isAdmin ? '<button class="gold" onclick="S.tab=\'q\';go(\'admin\')">🛠 پنل مدیریت</button>' : ''}`;
+}
+function shareRef() {
+  const u = 'https://t.me/share/url?url=' + encodeURIComponent(S.me.link) + '&text=' + encodeURIComponent('بیا باهم کوییز ایران بازی کنیم! 🏆');
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u, '_blank');
+}
+async function copyRef() { try { await navigator.clipboard.writeText(S.me.link); toast('لینک کپی شد ✅'); } catch { prompt('لینک دعوت:', S.me.link); } }
+const soon = () => toast('این بخش به‌زودی اضافه میشه 🚧');
+
+function profile() {
+  return `<div class="top"><button class="ghost" onclick="go('home')">→</button><h2>پروفایل</h2></div>
+  <div class="card"><label>اسم نمایشی</label><input id="pn" maxlength="20" value="${esc(S.pn)}">
+  <label>آواتار</label><div class="avs">${S.me.avatars.map(a => `<button class="av ${a === S.av ? 'on' : ''}" onclick="pickAv('${a}')">${a}</button>`).join('')}</div>
+  <button class="gold" onclick="saveProfile()">ذخیره</button></div>`;
+}
+function pickAv(a) { S.pn = $('pn').value; S.av = a; render(); }
+async function saveProfile() {
+  try { const r = await api('/api/profile', 'POST', { name: $('pn').value, avatar: S.av }); S.me.player = r.player; toast('ذخیره شد ✅'); go('home'); }
+  catch (e) { toast(e.message); }
+}
+
+function admin() {
+  const tabs = [['q', 'سؤال‌ها'], ['ch', 'چنل‌ها'], ['pl', 'بازیکن‌ها']].map(([k, t]) => `<button class="tab ${S.tab === k ? 'on' : ''}" onclick="S.tab='${k}';render()">${t}</button>`).join('');
+  return `<div class="top"><button class="ghost" onclick="go('home')">→</button><h2>پنل مدیریت</h2></div><div class="tabs">${tabs}</div><div id="ap" style="display:flex;flex-direction:column;gap:12px"></div>`;
+}
+function drawTab() {
+  if (S.tab === 'q') {
+    $('ap').innerHTML = `<select id="qt" onchange="S.topic=this.value;S.page=0;S.edit=null;drawForm();loadQs()">${Object.entries(TOPIC).map(([k, v]) => `<option value="${k}" ${k === S.topic ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <div class="card" id="qform"></div><input id="qs" placeholder="جستجو در سؤال‌ها…" oninput="deb()"><div id="qlist"></div>`;
+    drawForm(); loadQs();
+  } else if (S.tab === 'ch') { $('ap').innerHTML = '<p class="mu">در حال بارگذاری…</p>'; loadCh(); }
+  else { $('ap').innerHTML = `<div class="card"><b>🪙 سکه دادن با آیدی</b><input id="cid" dir="ltr" inputmode="numeric" placeholder="آیدی عددی بازیکن"><input id="cam" dir="ltr" inputmode="numeric" placeholder="تعداد سکه (برای کم کردن منفی بنویس)"><button class="gold" onclick="giveCoins()">ارسال سکه</button></div><input id="ps" placeholder="جستجوی اسم یا آیدی عددی…" oninput="deb2()"><div id="plist"></div>`; loadPl(); }
+}
+let d1, d2;
+const deb = () => { clearTimeout(d1); d1 = setTimeout(() => { S.page = 0; loadQs(); }, 400); };
+const deb2 = () => { clearTimeout(d2); d2 = setTimeout(loadPl, 400); };
+
+function drawForm() {
+  const e = S.edit || { q: '', o: ['', '', '', ''], c: 0 };
+  $('qform').innerHTML = `<b>${S.edit ? 'ویرایش سؤال' : 'افزودن سؤال'}</b><textarea id="fq" rows="2" placeholder="متن سؤال">${esc(e.q)}</textarea>
+  ${e.o.map((x, i) => `<input id="fo${i}" placeholder="گزینه ${fa(i + 1)}" value="${esc(x)}">`).join('')}
+  <select id="fc">${[0, 1, 2, 3].map(i => `<option value="${i}" ${e.c === i ? 'selected' : ''}>پاسخ درست: گزینه ${fa(i + 1)}</option>`).join('')}</select>
+  <button class="btn" onclick="saveQ()">${S.edit ? 'ذخیره تغییرات' : 'افزودن'}</button>${S.edit ? '<button class="ghost" onclick="S.edit=null;drawForm()">لغو</button>' : ''}
+  <details><summary>افزودن گروهی</summary><p class="mu">هر خط یک سؤال:<br>سؤال | گزینه۱ | گزینه۲ | گزینه۳ | گزینه۴ | شماره پاسخ درست (۱ تا ۴)</p><textarea id="bulk" rows="6"></textarea><button class="btn" onclick="bulk()">افزودن همه</button></details>`;
+}
+async function saveQ() {
+  const it = { q: $('fq').value.trim(), o: [0, 1, 2, 3].map(i => $('fo' + i).value.trim()), c: +$('fc').value };
+  try {
+    if (S.edit) await api('/api/admin/questions/' + S.edit.id, 'PUT', { topic: S.topic, ...it });
+    else { const r = await api('/api/admin/questions', 'POST', { topic: S.topic, items: [it] }); if (!r.added) return toast('سؤال یا گزینه‌ها نامعتبره'); }
+    S.edit = null; drawForm(); loadQs(); toast('ذخیره شد ✅');
+  } catch (e) { toast(e.message); }
+}
+async function bulk() {
+  const dg = s => s.replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+  const items = $('bulk').value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a.length >= 6)
+    .map(a => ({ q: a[0], o: a.slice(1, 5), c: parseInt(dg(a[5])) - 1 }));
+  if (!items.length) return toast('فرمت خطوط درست نیست');
+  try { const r = await api('/api/admin/questions', 'POST', { topic: S.topic, items }); toast(`${fa(r.added)} اضافه شد، ${fa(r.skipped)} ردشد`); $('bulk').value = ''; loadQs(); }
+  catch (e) { toast(e.message); }
+}
+async function loadQs() {
+  try {
+    const r = await api(`/api/admin/questions?topic=${S.topic}&q=${encodeURIComponent($('qs') ? $('qs').value : '')}&page=${S.page}`);
+    S.qs = r.items; const pages = Math.ceil(r.total / 15);
+    $('qlist').innerHTML = `<p class="mu">${fa(r.total)} سؤال</p>` + r.items.map(x => `<div class="card" style="margin-bottom:10px"><b>${esc(x.q)}</b>
+      <ol>${x.o.map((o, i) => `<li class="${i === x.c ? 'c' : ''}">${esc(o)}${i === x.c ? ' ✓' : ''}</li>`).join('')}</ol>
+      <div class="row"><button onclick="editQ(${x.id})">✏️ ویرایش</button><button class="red" onclick="delQ(${x.id})">🗑 حذف</button></div></div>`).join('')
+      + (pages > 1 ? `<div class="row"><button ${S.page <= 0 ? 'disabled' : ''} onclick="S.page--;loadQs()">قبلی</button><small>${fa(S.page + 1)} از ${fa(pages)}</small><button ${S.page + 1 >= pages ? 'disabled' : ''} onclick="S.page++;loadQs()">بعدی</button></div>` : '');
+  } catch (e) { toast(e.message); }
+}
+function editQ(id) { S.edit = S.qs.find(x => x.id === id); drawForm(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+async function delQ(id) {
+  if (!confirm('این سؤال حذف بشه؟')) return;
+  try { await api('/api/admin/questions/' + id, 'DELETE'); loadQs(); toast('حذف شد'); } catch (e) { toast(e.message); }
+}
+async function loadCh() {
+  try {
+    const r = await api('/api/admin/channels');
+    $('ap').innerHTML = `<div class="card"><b>چنل اصلی (ثابت)</b><div dir="ltr">${esc(r.main)}</div></div>
+    <div class="card"><b>چنل‌های اسپانسر</b>${r.items.length ? r.items.map(c => `<div class="row"><span dir="ltr">${esc(c.username)}</span><button class="red" onclick="delCh('${esc(c.username.slice(1))}')">حذف</button></div>`).join('') : '<small>هنوز چنلی اضافه نشده</small>'}
+    <input id="nc" dir="ltr" placeholder="@channel"><button class="btn" onclick="addCh()">افزودن چنل</button>
+    <small>اول بات رو تو اون چنل ادمین کن.</small></div>`;
+  } catch (e) { toast(e.message); }
+}
+async function addCh() { try { await api('/api/admin/channels', 'POST', { username: $('nc').value }); toast('اضافه شد ✅'); loadCh(); } catch (e) { toast(e.message); } }
+async function delCh(u) { if (!confirm('حذف بشه؟')) return; try { await api('/api/admin/channels/' + u, 'DELETE'); loadCh(); } catch (e) { toast(e.message); } }
+async function loadPl() {
+  try {
+    const r = await api('/api/admin/players?q=' + encodeURIComponent($('ps') ? $('ps').value : ''));
+    $('plist').innerHTML = `<p class="mu">${fa(r.total)} بازیکن</p>` + r.items.map(p => `<div class="card" style="margin-bottom:10px"><div class="row"><b>${esc(p.name)}</b><small dir="ltr">${p.id}</small></div>
+      <small>🏆 ${fa(p.cups)} · 🪙 ${fa(p.coins)} · XP ${fa(p.xp)} ${p.banned ? '· 🚫 بن دائم' : p.until > Date.now() ? '· ⏳ محدود' : ''}</small>
+      <div class="row"><button onclick="ban('${p.id}',24)">۲۴ ساعت</button><button class="red" onclick="ban('${p.id}',-1)">بن دائم</button><button onclick="ban('${p.id}',0)">رفع</button></div></div>`).join('');
+  } catch (e) { toast(e.message); }
+}
+async function ban(id, h) { try { await api('/api/admin/ban', 'POST', { id, hours: h }); toast('انجام شد'); loadPl(); } catch (e) { toast(e.message); } }
+async function giveCoins() {
+  const dg = s => s.replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+  try { const r = await api('/api/admin/coins', 'POST', { id: dg($('cid').value), amount: dg($('cam').value) }); toast(`انجام شد ✅ موجودی جدید: ${fa(r.coins)}`); $('cam').value = ''; loadPl(); }
+  catch (e) { toast(e.message); }
+}
+
+load();
+</script>
+</body>
+</html>
