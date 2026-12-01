@@ -53,6 +53,29 @@ ol{padding-right:20px;font-size:14px;color:var(--mu)}li.c{color:var(--ok);font-w
 #toast.on{opacity:1}
 #th{position:fixed;bottom:16px;left:16px;border-radius:50%;width:44px;height:44px;padding:0;font-size:20px;background:var(--card);z-index:5}
 summary{cursor:pointer;color:var(--mu)}
+.still{animation:none}
+.code{font-size:38px;font-weight:900;letter-spacing:.25em;text-align:center;background:var(--bg);border-radius:16px;padding:12px;direction:ltr;color:var(--acc)}
+.bar{height:8px;background:var(--card);border-radius:8px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc);transform-origin:right;animation:shrink linear forwards}
+@keyframes shrink{to{transform:scaleX(0)}}
+.opts{display:flex;flex-direction:column;gap:10px}
+.opts button{display:flex;gap:12px;align-items:center;font-size:17px;text-align:right;background:var(--card)}
+.opts button span{width:30px;height:30px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-weight:700;flex:none;font-size:12px}
+.opts button.sel{background:var(--card2);outline:2px solid var(--acc)}
+.opts button.ok{background:var(--ok);color:#06352a}
+.opts button.bad{background:var(--bad);color:#3d0016}
+.opts button.gone{opacity:.2;text-decoration:line-through}
+.opts button:disabled:not(.gone){opacity:1}
+.chip{align-self:flex-start;background:var(--card2);border-radius:20px;padding:4px 12px;font-size:12px}
+.res{font-size:20px;font-weight:900}
+.pl{display:flex;justify-content:space-between;background:var(--card);border-radius:12px;padding:12px 14px}
+.pl.me{outline:2px solid var(--acc2)}
+.lvup{text-align:center;font-size:26px;font-weight:900;color:#2a1d00;background:var(--acc);border-radius:20px;padding:14px;animation:pop .7s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:scale(0);opacity:0}}
+.radar{font-size:80px;animation:ping 1.4s ease-in-out infinite}
+@keyframes ping{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.25);opacity:.55}}
+.cf{position:fixed;top:-20px;width:10px;height:14px;border-radius:2px;z-index:20;animation:fall linear forwards;pointer-events:none}
+@keyframes fall{to{transform:translateY(105vh) rotate(720deg)}}
 </style>
 </head>
 <body>
@@ -69,7 +92,9 @@ const fa = n => Number(n).toLocaleString('fa-IR');
 const TOPIC = { gaming: '🎮 گیم', culture: '🎭 فرهنگ', english: '🔤 زبان انگلیسی', history: '📜 تاریخ', general: '🧠 اطلاعات عمومی', iran: '🏛️ تاریخ ایران باستان' };
 const _sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
 const REF = (_sp && _sp.startsWith('ref_')) ? _sp.slice(4) : new URLSearchParams(location.search).get('ref');
-let S = { me: null, view: 'load', tab: 'q', topic: 'gaming', page: 0, edit: null, qs: [] };
+let ROOM = (_sp && _sp.startsWith('room_')) ? _sp.slice(5) : new URLSearchParams(location.search).get('room');
+let ws = null, G = {}, pending = null;
+let S = { me: null, view: 'load', tab: 'q', topic: 'gaming', page: 0, edit: null, qs: [], max: 4 };
 
 try { document.documentElement.dataset.t = localStorage.getItem('t') || (tg && tg.colorScheme) || 'dark'; } catch { }
 function theme() {
@@ -91,7 +116,9 @@ async function load() {
   go('load');
   try {
     S.me = await api('/api/me', 'POST', { ref: REF });
-    go(S.me.missing.length && !S.me.isAdmin ? 'gate' : 'home');
+    if (S.me.missing.length && !S.me.isAdmin) return go('gate');
+    if (ROOM) { const c = ROOM; ROOM = null; return joinRoom(c); }
+    go('home');
   } catch (e) {
     if (e.status === 403 && e.data.error === 'banned') { S.until = e.data.until; go('banned'); }
     else { S.err = e.status === 401 ? 'این برنامه رو از داخل تلگرام باز کن.' : e.message; go('err'); }
@@ -112,7 +139,15 @@ function render() {
   else if (v === 'home') h = home();
   else if (v === 'profile') h = profile();
   else if (v === 'admin') h = admin();
-  app.innerHTML = `<div class="view">${h}</div>`;
+  else if (v === 'friendly') h = friendly();
+  else if (v === 'room') h = lobby();
+  else if (v === 'game') h = game();
+  else if (v === 'end') h = endv();
+  else if (v === 'queue') h = queueV();
+  else if (v === 'matched') h = matchedV();
+  else if (v === 'lb') h = lbV();
+  app.innerHTML = `<div class="view ${v === S.lv ? 'still' : ''}">${h}</div>`;
+  S.lv = v;
   if (v === 'admin') drawTab();
 }
 
@@ -126,13 +161,13 @@ function openCh(u) {
   if (tg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url, '_blank');
 }
 function home() {
-  const m = S.me.player, L = m.level, lo = (L - 1) * (L - 1) * 50, hi = L * L * 50, pc = Math.min(100, Math.round((m.xp - lo) / (hi - lo) * 100));
+  const m = S.me.player, li = lgOf(m.cups), lg = S.me.leagues[li], nx = S.me.leagues[li + 1], nxTxt = nx ? `${fa(nx.min - m.cups)} جام تا ${nx.icon} ${nx.name}` : 'بالاترین لیگ 👑', L = m.level, lo = (L - 1) * (L - 1) * 50, hi = L * L * 50, pc = Math.min(100, Math.round((m.xp - lo) / (hi - lo) * 100));
   const warn = S.me.isAdmin && S.me.missing.length ? `<div class="card"><small>⚠️ تو عضو این چنل‌ها نیستی (ادمین مستثناست): ${S.me.missing.map(esc).join('، ')}</small></div>` : '';
-  return `${warn}<div class="card hero"><div class="avatar">${m.avatar}</div><h1>${esc(m.name)}</h1><span class="lv">لول ${fa(L)}</span>
+  return `${warn}<div class="card hero"><div class="avatar">${m.avatar}</div><h1>${esc(m.name)}</h1><span class="lv">لول ${fa(L)}</span><span class="lv" style="background:var(--card2);color:var(--tx)">${lg.icon} ${lg.name}</span><small>${nxTxt}</small>
   <div class="xp"><i style="width:${pc}%"></i></div><small>${fa(m.xp)} / ${fa(hi)} XP</small>
   <div class="stats"><div>🏆 ${fa(m.cups)}</div><div>🪙 ${fa(m.coins)}</div><div>✅ ${fa(m.wins)}</div></div></div>
-  <div class="grid"><button class="btn" onclick="soon()">👥 بازی دوستانه</button><button class="btn" onclick="soon()">🎲 بازی تصادفی</button>
-  <button onclick="go('profile')">👤 پروفایل</button><button onclick="soon()">🏅 رتبه‌بندی</button></div>
+  <div class="grid"><button class="btn" onclick="go('friendly')">👥 بازی دوستانه</button><button class="btn" onclick="playRandom()">🎲 بازی تصادفی</button>
+  <button onclick="go('profile')">👤 پروفایل</button><button onclick="openLb()">🏅 رتبه‌بندی</button></div>
   <div class="card"><b>🎁 دعوت دوستان</b><small>برای هر دوستی که با لینک تو وارد بشه و عضو چنل‌ها بشه ${fa(S.me.reward)} سکه می‌گیری · دعوت‌های موفق: ${fa(m.refs)}</small>
   <div class="row"><button class="gold" onclick="shareRef()">ارسال لینک</button><button onclick="copyRef()">کپی لینک</button></div></div>
   ${S.me.isAdmin ? '<button class="gold" onclick="S.tab=\'q\';go(\'admin\')">🛠 پنل مدیریت</button>' : ''}`;
@@ -231,10 +266,135 @@ async function loadPl() {
   } catch (e) { toast(e.message); }
 }
 async function ban(id, h) { try { await api('/api/admin/ban', 'POST', { id, hours: h }); toast('انجام شد'); loadPl(); } catch (e) { toast(e.message); } }
+
 async function giveCoins() {
   const dg = s => s.replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
   try { const r = await api('/api/admin/coins', 'POST', { id: dg($('cid').value), amount: dg($('cam').value) }); toast(`انجام شد ✅ موجودی جدید: ${fa(r.coins)}`); $('cam').value = ''; loadPl(); }
   catch (e) { toast(e.message); }
+}
+
+// ---------- بازی (دوستانه و تصادفی) ----------
+const LET = ['الف', 'ب', 'ج', 'د'];
+const lgOf = c => { let i = 0; S.me.leagues.forEach((l, k) => { if (c >= l.min) i = k; }); return i; };
+const roomLink = c => S.me.app ? `https://t.me/${S.me.bot}/${S.me.app}?startapp=room_${c}` : `https://t.me/${S.me.bot}?start=room_${c}`;
+function friendly() {
+  return `<div class="top"><button class="ghost" onclick="go('home')">→</button><h2>بازی دوستانه</h2></div>
+  <div class="card"><b>👥 ساخت اتاق</b><label>تعداد بازیکن‌ها</label>
+  <div class="avs" style="grid-template-columns:repeat(5,1fr)">${[2, 3, 4, 5, 6].map(n => `<button class="av ${n === S.max ? 'on' : ''}" onclick="S.max=${n};render()">${fa(n)}</button>`).join('')}</div>
+  <button class="gold" onclick="createRoom()">ساخت اتاق</button></div>
+  <div class="card"><b>🔑 ورود با کد</b><input id="jc" dir="ltr" maxlength="8" placeholder="کد اتاق"><button class="btn" onclick="joinRoom($('jc').value.trim())">ورود</button></div>`;
+}
+function wsOpen(act) {
+  pending = act;
+  if (ws && ws.readyState === 1) { const a = pending; pending = null; return a(); }
+  S.view = 'load'; render();
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', init: tg ? tg.initData : '' }));
+  ws.onmessage = e => onWs(JSON.parse(e.data));
+  ws.onclose = () => { ws = null; if (['room', 'game', 'end', 'load', 'queue', 'matched'].includes(S.view)) { toast('اتصال قطع شد'); load(); } };
+}
+const wsend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+function createRoom() { wsOpen(() => wsend({ t: 'create', max: S.max })); }
+function joinRoom(code) { if (!code) return toast('کد رو بنویس'); wsOpen(() => wsend({ t: 'join', code })); }
+function playRandom() { wsOpen(() => wsend({ t: 'queue' })); }
+function onWs(m) {
+  if (m.t === 'ready') { const a = pending; pending = null; if (a) a(); return; }
+  if (m.t === 'you') { G.you = m.id; return; }
+  if (m.t === 'err') { toast(m.msg); if (m.fatal) { ws && ws.close(); } else if (['load', 'matched', 'queue'].includes(S.view)) go('home'); return; }
+  if (m.t === 'queued') { S.view = 'queue'; render(); return; }
+  if (m.t === 'matched') { G.matched = m; S.view = 'matched'; render(); return; }
+  if (m.t === 'room') { G.room = m; if (m.state === 'lobby') { S.view = 'room'; render(); } return; }
+  if (m.t === 'q') { G.q = m; G.rev = null; G.hide = []; G.localPick = null; G.qAt = Date.now(); S.view = 'game'; render(); return; }
+  if (m.t === 'hide') { G.hide = m.opts; if (m.coins != null) S.me.player.coins = m.coins; render(); return; }
+  if (m.t === 'rev') {
+    G.rev = m; S.view = 'game'; render();
+    try { tg.HapticFeedback.notificationOccurred(m.picks[G.you] === m.correct ? 'success' : 'error'); } catch { }
+    return;
+  }
+  if (m.t === 'end') {
+    G.end = m; S.view = 'end'; render();
+    const me = m.players.find(p => p.id === G.you);
+    if (me && (me.win || me.up || me.lUp > 0)) confetti();
+  }
+}
+function confetti() {
+  const cols = ['#ffcf3f', '#7c5cff', '#ff5ca8', '#3be3b0'];
+  for (let i = 0; i < 40; i++) {
+    const d = document.createElement('div'); d.className = 'cf';
+    d.style.cssText = `left:${Math.random() * 100}vw;background:${cols[i % 4]};animation-duration:${2 + Math.random() * 2}s;animation-delay:${Math.random()}s`;
+    document.body.appendChild(d); setTimeout(() => d.remove(), 5000);
+  }
+}
+function queueV() {
+  return `<div class="center"><div class="radar">🎲</div><h2>در حال جستجوی حریف…</h2><p class="mu">اگه تا ۱۰ ثانیه حریفی پیدا نشه، با ربات بازی می‌کنی</p><button class="ghost" onclick="wsend({t:'unqueue'});go('home')">انصراف</button></div>`;
+}
+function matchedV() {
+  const m = G.matched, l = S.me.leagues[m.opp];
+  return `<div class="center"><div class="logo">⚔️</div><h2>حریف پیدا شد!</h2><p class="mu">${m.bot ? '🤖 حریف: ربات (جام تغییر نمی‌کنه)' : `🕶️ حریف ناشناس · لیگ ${l.icon} ${l.name}`}</p></div>`;
+}
+function lobby() {
+  const r = G.room, host = r.host === G.you;
+  return `<div class="top"><button class="ghost" onclick="leaveRoom()">→</button><h2>اتاق بازی</h2></div>
+  <div class="code">${r.code}</div>
+  <div class="row"><span class="mu">بازیکن‌ها</span><span class="mu">${fa(r.players.length)} از ${fa(r.max)}</span></div>
+  <div style="display:flex;flex-direction:column;gap:8px">${r.players.map(p => `<div class="pl"><b>${p.avatar} ${esc(p.name)}</b>${p.id === r.host ? '<small>سازنده اتاق</small>' : ''}</div>`).join('')}</div>
+  <button class="gold" onclick="shareRoom()">📨 ارسال لینک دعوت</button><button onclick="copyRoom()">کپی لینک</button>
+  ${host ? `<button class="btn" onclick="wsend({t:'start'})">🚀 شروع بازی${r.players.length < 2 ? ' (تمرینی، بدون جایزه)' : ''}</button>` : '<p class="mu" style="text-align:center">منتظر شروع بازی توسط سازنده اتاق…</p>'}`;
+}
+function shareRoom() {
+  const u = 'https://t.me/share/url?url=' + encodeURIComponent(roomLink(G.room.code)) + '&text=' + encodeURIComponent('بیا تو اتاق کوییز ایران! 🏆');
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u, '_blank');
+}
+async function copyRoom() { try { await navigator.clipboard.writeText(roomLink(G.room.code)); toast('لینک کپی شد ✅'); } catch { prompt('لینک اتاق:', roomLink(G.room.code)); } }
+function leaveRoom() { wsend({ t: 'leave' }); G = {}; go('home'); }
+function pickA(i) {
+  if (G.rev || G.localPick != null || (G.hide || []).includes(i)) return;
+  G.localPick = i; wsend({ t: 'ans', i }); render();
+}
+function help(k) { wsend({ t: 'help', kind: k }); }
+const nm = p => p.id === G.you ? 'تو' : esc(p.name);
+function game() {
+  const q = G.q, rv = G.rev, id = G.you, hide = G.hide || [], pk = G.localPick;
+  const mine = rv ? rv.players.find(p => p.id === id) : null;
+  const elapsed = Math.min(q.ms, Math.max(0, Date.now() - G.qAt));
+  let head = '';
+  if (rv) head = rv.picks[id] == null ? '<div class="res" style="color:var(--bad)">وقت تموم شد</div>' : (mine && mine.gain ? `<div class="res" style="color:var(--ok)">درسته! +${fa(mine.gain)}</div>` : '<div class="res" style="color:var(--bad)">غلط بود</div>');
+  const helps = !rv && pk == null && !hide.length ? `<div class="row"><button onclick="help(1)">حذف ۱ گزینه · ${fa(15)} 🪙</button><button onclick="help(2)">حذف ۲ گزینه · ${fa(30)} 🪙</button></div>` : '';
+  return `<div class="row"><span>سؤال ${fa(q.n)} از ${fa(q.total)}</span><span>🪙 ${fa(S.me.player.coins)}</span></div>
+  ${rv ? '' : `<div class="bar"><i style="animation-duration:${q.ms}ms;animation-delay:-${elapsed}ms"></i></div>`}
+  <span class="chip">${TOPIC[q.topic] || ''}</span><h2>${esc(q.text)}</h2>
+  <div class="opts">${q.opts.map((o, i) => {
+    let c = '';
+    if (rv) c = i === rv.correct ? 'ok' : (rv.picks[id] === i ? 'bad' : '');
+    else if (pk === i) c = 'sel';
+    else if (hide.includes(i)) c = 'gone';
+    return `<button class="${c}" ${rv || pk != null || hide.includes(i) ? 'disabled' : ''} onclick="pickA(${i})"><span>${LET[i]}</span>${esc(o)}</button>`;
+  }).join('')}</div>
+  ${rv ? head + `<div style="display:flex;flex-direction:column;gap:8px">${rv.players.map((p, i) => `<div class="pl ${p.id === id ? 'me' : ''}"><span>${fa(i + 1)}. ${p.avatar} <b>${nm(p)}</b>${p.gain ? ` <small style="color:var(--ok)">+${fa(p.gain)}</small>` : ''}</span><span>${fa(p.score)}</span></div>`).join('')}</div>` : (helps + `<p class="mu" style="text-align:center">${pk != null ? 'منتظر بقیه…' : ''}</p>`)}`;
+}
+function endv() {
+  const e = G.end, id = G.you, me = e.players.find(p => p.id === id) || {}, LGS = S.me.leagues;
+  const title = !e.rewarded ? '🎯 بازی تمرینی تموم شد' : me.win ? '🏆 برنده شدی!' : 'بازی تموم شد';
+  const cupTxt = e.kind === 'rnd' ? (e.bot ? '<small>بازی با ربات: جام تغییری نکرد</small>' : `<div>🏆 ${me.cups > 0 ? '+' : ''}${fa(me.cups || 0)} جام</div>`) : '';
+  return `<h1>${title}</h1>
+  ${me.up ? `<div class="lvup">🎉 لول ${fa(me.level)} شدی!</div>` : ''}
+  ${me.lUp > 0 ? `<div class="lvup">${LGS[me.league].icon} صعود به لیگ ${LGS[me.league].name}!</div>` : ''}
+  ${me.lUp < 0 ? `<div class="card"><b>📉 سقوط به لیگ ${LGS[me.league].icon} ${LGS[me.league].name}</b></div>` : ''}
+  ${e.rewarded ? `<div class="card"><b>جایزه‌ی تو</b><div class="stats"><div>⭐ +${fa(me.xp || 0)} XP</div><div>🪙 +${fa(me.coins || 0)}</div>${cupTxt && !e.bot ? cupTxt : ''}</div>${e.bot ? cupTxt : ''}</div>` : '<p class="mu">برای گرفتن XP و سکه، حداقل ۲ نفر باید تو اتاق باشن.</p>'}
+  <div style="display:flex;flex-direction:column;gap:8px">${e.players.map((p, i) => `<div class="pl ${p.id === id ? 'me' : ''}"><span>${fa(i + 1)}. ${p.avatar} <b>${nm(p)}</b>${p.win ? ' 👑' : ''}</span><span>${fa(p.score)}</span></div>`).join('')}</div>
+  <button class="gold" onclick="leaveRoom();load()">بازگشت</button>`;
+}
+// ---------- رتبه‌بندی ----------
+async function openLb() {
+  try { S.lb = await api('/api/lb'); go('lb'); } catch (e) { toast(e.message); }
+}
+function lbV() {
+  const d = S.lb, days = Math.max(0, Math.ceil((d.end - Date.now()) / 86400000)), LGS = S.me.leagues;
+  const medal = i => ['🥇', '🥈', '🥉'][i] || fa(i + 1);
+  return `<div class="top"><button class="ghost" onclick="go('home')">→</button><h2>🏅 رتبه‌بندی فصل</h2></div>
+  <div class="card"><small>⏳ ${fa(days)} روز تا پایان فصل</small><small>🎁 جایزه ۳ نفر اول: ${fa(50)} / ${fa(30)} / ${fa(20)} 🪙 · امتیاز فصل هر ۳۰ روز ریست میشه</small></div>
+  <div style="display:flex;flex-direction:column;gap:8px">${d.top.length ? d.top.map((p, i) => `<div class="pl ${p.me ? 'me' : ''}"><span>${medal(i)} ${p.avatar} <b>${esc(p.name)}</b> ${LGS[lgOf(p.cups)].icon}</span><span>🏆 ${fa(p.scup)}</span></div>`).join('') : '<p class="mu" style="text-align:center">هنوز کسی امتیاز نگرفته. اولین نفر باش! 🎲</p>'}</div>
+  <div class="card"><small>جایگاه تو: ${d.rank ? fa(d.rank) : 'هنوز امتیازی نداری'} · امتیاز فصل: ${fa(d.mine)}</small></div>`;
 }
 
 load();
