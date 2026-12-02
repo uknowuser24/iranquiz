@@ -51,7 +51,8 @@ textarea{resize:vertical}
 ol{padding-right:20px;font-size:14px;color:var(--mu)}li.c{color:var(--ok);font-weight:700}
 #toast{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:10px 18px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
 #toast.on{opacity:1}
-#th{position:fixed;bottom:16px;left:16px;border-radius:50%;width:44px;height:44px;padding:0;font-size:20px;background:var(--card);z-index:5}
+#th,#mu{position:fixed;bottom:16px;left:16px;border-radius:50%;width:44px;height:44px;padding:0;font-size:20px;background:var(--card);z-index:5}
+#mu{left:68px}
 summary{cursor:pointer;color:var(--mu)}
 .still{animation:none}
 .code{font-size:38px;font-weight:900;letter-spacing:.25em;text-align:center;background:var(--bg);border-radius:16px;padding:12px;direction:ltr;color:var(--acc)}
@@ -81,7 +82,7 @@ summary{cursor:pointer;color:var(--mu)}
 <body>
 <div class="bg"><i></i><i></i><i></i></div>
 <div id="app"></div><div id="toast"></div>
-<button id="th" onclick="theme()">🌓</button>
+<button id="th" onclick="theme()">🌓</button><button id="mu" onclick="musicToggle()">🎵</button>
 <script>
 const tg = window.Telegram && Telegram.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
@@ -93,7 +94,9 @@ const TOPIC = { gaming: '🎮 گیم', culture: '🎭 فرهنگ', english: '�
 const _sp = tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param;
 const REF = (_sp && _sp.startsWith('ref_')) ? _sp.slice(4) : new URLSearchParams(location.search).get('ref');
 let ROOM = (_sp && _sp.startsWith('room_')) ? _sp.slice(5) : new URLSearchParams(location.search).get('room');
+let GRP = (_sp && _sp.startsWith('grp_')) ? _sp.slice(4) : new URLSearchParams(location.search).get('grp');
 let ws = null, G = {}, pending = null;
+const dg = s => String(s).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 let S = { me: null, view: 'load', tab: 'q', topic: 'gaming', page: 0, edit: null, qs: [], max: 4 };
 
 try { document.documentElement.dataset.t = localStorage.getItem('t') || (tg && tg.colorScheme) || 'dark'; } catch { }
@@ -116,8 +119,10 @@ async function load() {
   go('load');
   try {
     S.me = await api('/api/me', 'POST', { ref: REF });
+    S.unread = S.me.unread || 0;
     if (S.me.missing.length && !S.me.isAdmin) return go('gate');
     if (ROOM) { const c = ROOM; ROOM = null; return joinRoom(c); }
+    if (GRP) { const c = GRP; GRP = null; wsOpen(() => { }, true); try { const r = await api('/api/chat/join', 'POST', { code: c }); return openChat(r.chat.id); } catch (e) { toast(e.message); } }
     go('home');
   } catch (e) {
     if (e.status === 403 && e.data.error === 'banned') { S.until = e.data.until; go('banned'); }
@@ -146,6 +151,9 @@ function render() {
   else if (v === 'queue') h = queueV();
   else if (v === 'matched') h = matchedV();
   else if (v === 'lb') h = lbV();
+  else if (v === 'ai') h = aiV();
+  else if (v === 'chats') h = chatsV();
+  else if (v === 'chat') h = chatV();
   app.innerHTML = `<div class="view ${v === S.lv ? 'still' : ''}">${h}</div>`;
   S.lv = v;
   if (v === 'admin') drawTab();
@@ -167,6 +175,7 @@ function home() {
   <div class="xp"><i style="width:${pc}%"></i></div><small>${fa(m.xp)} / ${fa(hi)} XP</small>
   <div class="stats"><div>🏆 ${fa(m.cups)}</div><div>🪙 ${fa(m.coins)}</div><div>✅ ${fa(m.wins)}</div></div></div>
   <div class="grid"><button class="btn" onclick="go('friendly')">👥 بازی دوستانه</button><button class="btn" onclick="playRandom()">🎲 بازی تصادفی</button>
+  <button class="btn" onclick="go('ai')">🤖 با هوش مصنوعی</button><button onclick="openChats()">💬 گفتگو${S.unread ? ` 🔴${fa(S.unread)}` : ''}</button>
   <button onclick="go('profile')">👤 پروفایل</button><button onclick="openLb()">🏅 رتبه‌بندی</button></div>
   <div class="card"><b>🎁 دعوت دوستان</b><small>برای هر دوستی که با لینک تو وارد بشه و عضو چنل‌ها بشه ${fa(S.me.reward)} سکه می‌گیری · دعوت‌های موفق: ${fa(m.refs)}</small>
   <div class="row"><button class="gold" onclick="shareRef()">ارسال لینک</button><button onclick="copyRef()">کپی لینک</button></div></div>
@@ -181,6 +190,7 @@ const soon = () => toast('این بخش به‌زودی اضافه میشه 🚧
 
 function profile() {
   return `<div class="top"><button class="ghost" onclick="go('home')">→</button><h2>پروفایل</h2></div>
+  <div class="card"><label>آیدی تو (برای گفتگو با دوستات)</label><div class="row"><b dir="ltr">${S.me.player.id}</b><button onclick="copyId()">کپی</button></div></div>
   <div class="card"><label>اسم نمایشی</label><input id="pn" maxlength="20" value="${esc(S.pn)}">
   <label>آواتار</label><div class="avs">${S.me.avatars.map(a => `<button class="av ${a === S.av ? 'on' : ''}" onclick="pickAv('${a}')">${a}</button>`).join('')}</div>
   <button class="gold" onclick="saveProfile()">ذخیره</button></div>`;
@@ -192,7 +202,7 @@ async function saveProfile() {
 }
 
 function admin() {
-  const tabs = [['q', 'سؤال‌ها'], ['ch', 'چنل‌ها'], ['pl', 'بازیکن‌ها']].map(([k, t]) => `<button class="tab ${S.tab === k ? 'on' : ''}" onclick="S.tab='${k}';render()">${t}</button>`).join('');
+  const tabs = [['q', 'سؤال‌ها'], ['ch', 'چنل‌ها'], ['pl', 'بازیکن‌ها'], ['rp', 'گزارش‌ها']].map(([k, t]) => `<button class="tab ${S.tab === k ? 'on' : ''}" onclick="S.tab='${k}';render()">${t}</button>`).join('');
   return `<div class="top"><button class="ghost" onclick="go('home')">→</button><h2>پنل مدیریت</h2></div><div class="tabs">${tabs}</div><div id="ap" style="display:flex;flex-direction:column;gap:12px"></div>`;
 }
 function drawTab() {
@@ -201,6 +211,7 @@ function drawTab() {
     <div class="card" id="qform"></div><input id="qs" placeholder="جستجو در سؤال‌ها…" oninput="deb()"><div id="qlist"></div>`;
     drawForm(); loadQs();
   } else if (S.tab === 'ch') { $('ap').innerHTML = '<p class="mu">در حال بارگذاری…</p>'; loadCh(); }
+  else if (S.tab === 'rp') { $('ap').innerHTML = '<p class="mu">در حال بارگذاری…</p>'; loadRp(); }
   else { $('ap').innerHTML = `<div class="card"><b>🪙 سکه دادن با آیدی</b><input id="cid" dir="ltr" inputmode="numeric" placeholder="آیدی عددی بازیکن"><input id="cam" dir="ltr" inputmode="numeric" placeholder="تعداد سکه (برای کم کردن منفی بنویس)"><button class="gold" onclick="giveCoins()">ارسال سکه</button></div><input id="ps" placeholder="جستجوی اسم یا آیدی عددی…" oninput="deb2()"><div id="plist"></div>`; loadPl(); }
 }
 let d1, d2;
@@ -261,8 +272,9 @@ async function loadPl() {
   try {
     const r = await api('/api/admin/players?q=' + encodeURIComponent($('ps') ? $('ps').value : ''));
     $('plist').innerHTML = `<p class="mu">${fa(r.total)} بازیکن</p>` + r.items.map(p => `<div class="card" style="margin-bottom:10px"><div class="row"><b>${esc(p.name)}</b><small dir="ltr">${p.id}</small></div>
-      <small>🏆 ${fa(p.cups)} · 🪙 ${fa(p.coins)} · XP ${fa(p.xp)} ${p.banned ? '· 🚫 بن دائم' : p.until > Date.now() ? '· ⏳ محدود' : ''}</small>
-      <div class="row"><button onclick="ban('${p.id}',24)">۲۴ ساعت</button><button class="red" onclick="ban('${p.id}',-1)">بن دائم</button><button onclick="ban('${p.id}',0)">رفع</button></div></div>`).join('');
+      <small>🏆 ${fa(p.cups)} · 🪙 ${fa(p.coins)} · XP ${fa(p.xp)} ${p.banned ? '· 🚫 بن دائم' : p.until > Date.now() ? '· ⏳ محدود' : ''}${p.mute > Date.now() ? ' · 🔇 بی‌صدا' : ''}</small>
+      <div class="row"><button onclick="ban('${p.id}',24)">۲۴ ساعت</button><button class="red" onclick="ban('${p.id}',-1)">بن دائم</button><button onclick="ban('${p.id}',0)">رفع</button></div>
+      <div class="row"><button onclick="mute('${p.id}',24)">🔇 بی‌صدا ۲۴ ساعت</button><button onclick="mute('${p.id}',0)">رفع بی‌صدا</button></div></div>`).join('');
   } catch (e) { toast(e.message); }
 }
 async function ban(id, h) { try { await api('/api/admin/ban', 'POST', { id, hours: h }); toast('انجام شد'); loadPl(); } catch (e) { toast(e.message); } }
@@ -284,10 +296,11 @@ function friendly() {
   <button class="gold" onclick="createRoom()">ساخت اتاق</button></div>
   <div class="card"><b>🔑 ورود با کد</b><input id="jc" dir="ltr" maxlength="8" placeholder="کد اتاق"><button class="btn" onclick="joinRoom($('jc').value.trim())">ورود</button></div>`;
 }
-function wsOpen(act) {
+function wsOpen(act, silent) {
   pending = act;
   if (ws && ws.readyState === 1) { const a = pending; pending = null; return a(); }
-  S.view = 'load'; render();
+  if (ws && ws.readyState === 0) return;
+  if (!silent) { S.view = 'load'; render(); }
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', init: tg ? tg.initData : '' }));
   ws.onmessage = e => onWs(JSON.parse(e.data));
@@ -300,6 +313,11 @@ function playRandom() { wsOpen(() => wsend({ t: 'queue' })); }
 function onWs(m) {
   if (m.t === 'ready') { const a = pending; pending = null; if (a) a(); return; }
   if (m.t === 'you') { G.you = m.id; return; }
+  if (m.t === 'cm') {
+    if (S.view === 'chat' && S.cur && S.cur.chat.id === m.chat) { S.cur.msgs.push(m.m); drawMsgs(); }
+    else { S.unread = (S.unread || 0) + 1; toast(`💬 ${m.cn}: ${m.m.text.slice(0, 30)}`); if (S.view === 'home') render(); }
+    return;
+  }
   if (m.t === 'err') { toast(m.msg); if (m.fatal) { ws && ws.close(); } else if (['load', 'matched', 'queue'].includes(S.view)) go('home'); return; }
   if (m.t === 'queued') { S.view = 'queue'; render(); return; }
   if (m.t === 'matched') { G.matched = m; S.view = 'matched'; render(); return; }
@@ -330,7 +348,7 @@ function queueV() {
 }
 function matchedV() {
   const m = G.matched, l = S.me.leagues[m.opp];
-  return `<div class="center"><div class="logo">⚔️</div><h2>حریف پیدا شد!</h2><p class="mu">${m.bot ? '🤖 حریف: ربات (جام تغییر نمی‌کنه)' : `🕶️ حریف ناشناس · لیگ ${l.icon} ${l.name}`}</p></div>`;
+  return `<div class="center"><div class="logo">⚔️</div><h2>حریف پیدا شد!</h2><p class="mu">${m.ai >= 0 ? `🤖 هوش مصنوعی · سطح ${['آسان', 'متوسط', 'سخت'][m.ai]}` : m.bot ? '🤖 حریف: ربات' : `🕶️ حریف ناشناس · لیگ ${l.icon} ${l.name}`}</p></div>`;
 }
 function lobby() {
   const r = G.room, host = r.host === G.you;
@@ -375,12 +393,12 @@ function game() {
 function endv() {
   const e = G.end, id = G.you, me = e.players.find(p => p.id === id) || {}, LGS = S.me.leagues;
   const title = !e.rewarded ? '🎯 بازی تمرینی تموم شد' : me.win ? '🏆 برنده شدی!' : 'بازی تموم شد';
-  const cupTxt = e.kind === 'rnd' ? (e.bot ? '<small>بازی با ربات: جام تغییری نکرد</small>' : `<div>🏆 ${me.cups > 0 ? '+' : ''}${fa(me.cups || 0)} جام</div>`) : '';
+  const cupTxt = e.kind !== 'friend' ? `<div>🏆 ${me.cups > 0 ? '+' : ''}${fa(me.cups || 0)} جام</div>` : '';
   return `<h1>${title}</h1>
   ${me.up ? `<div class="lvup">🎉 لول ${fa(me.level)} شدی!</div>` : ''}
   ${me.lUp > 0 ? `<div class="lvup">${LGS[me.league].icon} صعود به لیگ ${LGS[me.league].name}!</div>` : ''}
   ${me.lUp < 0 ? `<div class="card"><b>📉 سقوط به لیگ ${LGS[me.league].icon} ${LGS[me.league].name}</b></div>` : ''}
-  ${e.rewarded ? `<div class="card"><b>جایزه‌ی تو</b><div class="stats"><div>⭐ +${fa(me.xp || 0)} XP</div><div>🪙 +${fa(me.coins || 0)}</div>${cupTxt && !e.bot ? cupTxt : ''}</div>${e.bot ? cupTxt : ''}</div>` : '<p class="mu">برای گرفتن XP و سکه، حداقل ۲ نفر باید تو اتاق باشن.</p>'}
+  ${e.rewarded ? `<div class="card"><b>جایزه‌ی تو</b><div class="stats"><div>⭐ +${fa(me.xp || 0)} XP</div><div>🪙 +${fa(me.coins || 0)}</div>${cupTxt}</div>${me.capped ? '<small>به سقف جام این سطح رسیدی؛ برای لیگ بالاتر با بازیکن واقعی بازی کن.</small>' : ''}</div>` : '<p class="mu">برای گرفتن XP و سکه، حداقل ۲ نفر باید تو اتاق باشن.</p>'}
   <div style="display:flex;flex-direction:column;gap:8px">${e.players.map((p, i) => `<div class="pl ${p.id === id ? 'me' : ''}"><span>${fa(i + 1)}. ${p.avatar} <b>${nm(p)}</b>${p.win ? ' 👑' : ''}</span><span>${fa(p.score)}</span></div>`).join('')}</div>
   <button class="gold" onclick="leaveRoom();load()">بازگشت</button>`;
 }
@@ -396,6 +414,118 @@ function lbV() {
   <div style="display:flex;flex-direction:column;gap:8px">${d.top.length ? d.top.map((p, i) => `<div class="pl ${p.me ? 'me' : ''}"><span>${medal(i)} ${p.avatar} <b>${esc(p.name)}</b> ${LGS[lgOf(p.cups)].icon}</span><span>🏆 ${fa(p.scup)}</span></div>`).join('') : '<p class="mu" style="text-align:center">هنوز کسی امتیاز نگرفته. اولین نفر باش! 🎲</p>'}</div>
   <div class="card"><small>جایگاه تو: ${d.rank ? fa(d.rank) : 'هنوز امتیازی نداری'} · امتیاز فصل: ${fa(d.mine)}</small></div>`;
 }
+
+// ---------- هوش مصنوعی ----------
+function aiV() {
+  const L = [['🟢', 'آسان', 2, 'جام تا لیگ برنز'], ['🟡', 'متوسط', 4, 'جام تا لیگ نقره'], ['🔴', 'سخت', 6, 'جام تا لیگ طلا']];
+  return `<div class="top"><button class="ghost" onclick="go('home')">→</button><h2>🤖 بازی با هوش مصنوعی</h2></div>
+  <p class="mu">حریفِ کامپیوتری با ۳ سطح. برد = سکه + جام، باخت = کم شدن جام. جام بردِ ربات فقط تا سقف هر سطح حساب میشه؛ برای لیگ‌های بالاتر با بازیکن واقعی بازی کن.</p>
+  ${L.map((l, i) => `<div class="card"><div class="row"><b>${l[0]} ${l[1]}</b><span>🪙 ${fa(l[2])} سکه برای برد</span></div><small>${l[3]}</small><button class="btn" onclick="playAI(${i})">شروع</button></div>`).join('')}`;
+}
+const playAI = i => wsOpen(() => wsend({ t: 'ai', lvl: i }));
+async function copyId() { try { await navigator.clipboard.writeText(S.me.player.id); toast('کپی شد ✅'); } catch { prompt('آیدی:', S.me.player.id); } }
+
+// ---------- گفتگو ----------
+async function openChats() {
+  wsOpen(() => { }, true);
+  try { S.cl = (await api('/api/chat/list', 'POST')).chats; S.unread = S.cl.reduce((a, c) => a + c.unread, 0); go('chats'); } catch (e) { toast(e.message); }
+}
+function chatsV() {
+  return `<div class="top"><button class="ghost" onclick="go('home')">→</button><h2>💬 گفتگو</h2></div>
+  <div class="card"><b>پیام به آیدی</b><small>آیدی عددی دوستت رو بنویس (آیدی خودت تو پروفایل هست)</small><input id="did" dir="ltr" inputmode="numeric" placeholder="آیدی عددی"><button class="btn" onclick="startDm()">شروع گفتگو</button></div>
+  <div class="card"><b>👥 گروه</b><input id="gn" placeholder="اسم گروه جدید"><button class="btn" onclick="mkGroup()">ساخت گروه</button><input id="gc" dir="ltr" placeholder="کد گروه"><button onclick="joinGroup($('gc').value)">ورود به گروه با کد</button></div>
+  <div style="display:flex;flex-direction:column;gap:8px">${S.cl.length ? S.cl.map(c => `<button class="pl" style="text-align:right" onclick="openChat(${c.id})"><span>${c.avatar} <b>${esc(c.name)}</b><br><small>${esc(c.last)}</small></span>${c.unread ? `<span class="lv">${fa(c.unread)}</span>` : ''}</button>`).join('') : '<p class="mu" style="text-align:center">هنوز گفتگویی نداری</p>'}</div>`;
+}
+async function startDm() { try { const r = await api('/api/chat/dm', 'POST', { id: dg($('did').value) }); openChat(r.chat.id); } catch (e) { toast(e.message); } }
+async function mkGroup() { try { const r = await api('/api/chat/group', 'POST', { name: $('gn').value }); openChat(r.chat.id); } catch (e) { toast(e.message); } }
+async function joinGroup(code) { try { const r = await api('/api/chat/join', 'POST', { code }); openChat(r.chat.id); } catch (e) { toast(e.message); } }
+async function openChat(id) {
+  wsOpen(() => { }, true);
+  try { S.cur = await api('/api/chat/msgs', 'POST', { chat: id }); go('chat'); drawMsgs(); } catch (e) { toast(e.message); }
+}
+function chatV() {
+  const c = S.cur.chat;
+  const head = c.kind === 'dm' ? `<button class="ghost" onclick="blockToggle()">${S.cur.blocked ? '✅ رفع بلاک' : '🚫 بلاک'}</button>` : `<button class="ghost" onclick="shareGrp()">📨 دعوت</button><button class="ghost" onclick="leaveGrp()">خروج</button>`;
+  return `<div class="top"><button class="ghost" onclick="backChats()">→</button><h2 style="flex:1">${c.avatar} ${esc(c.name)}</h2>${head}</div>
+  ${c.kind === 'group' ? `<small>کد گروه: <b dir="ltr">${c.code}</b></small>` : `<small dir="ltr">🆔 ${c.other}</small>`}
+  <div id="msgs" style="display:flex;flex-direction:column;gap:8px;min-height:50vh"></div>
+  <div class="row" style="position:sticky;bottom:0;background:var(--bg);padding:8px 0"><input id="mt" maxlength="300" placeholder="پیام…" onkeydown="if(event.key==='Enter')sendMsg()"><button class="gold" onclick="sendMsg()">ارسال</button></div>`;
+}
+function drawMsgs() {
+  const el = $('msgs'); if (!el) return;
+  el.innerHTML = S.cur.msgs.map(m => `<div style="align-self:${m.me ? 'flex-start' : 'flex-end'};max-width:85%;background:${m.me ? 'var(--acc2)' : 'var(--card)'};color:${m.me ? '#fff' : 'inherit'};border-radius:14px;padding:8px 12px">${m.me ? '' : `<small style="color:var(--acc)">${m.avatar} ${esc(m.name)}</small><br>`}${esc(m.text)}<br><small style="opacity:.6">${new Date(m.ts).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}</small>${m.me ? '' : ` <small style="cursor:pointer" onclick="reportMsg(${m.id})">🚩 گزارش</small>`}</div>`).join('') || '<p class="mu" style="text-align:center">اولین پیام رو بفرست 👋</p>';
+  window.scrollTo(0, document.body.scrollHeight);
+}
+async function sendMsg() {
+  const i = $('mt'), t = i.value.trim(); if (!t) return;
+  i.value = '';
+  try { const r = await api('/api/chat/send', 'POST', { chat: S.cur.chat.id, text: t }); S.cur.msgs.push(r.m); drawMsgs(); } catch (e) { i.value = t; toast(e.message); }
+}
+async function reportMsg(id) {
+  const reason = prompt('دلیل گزارش؟ (مثلاً توهین، تبلیغ، مزاحمت)');
+  if (reason === null) return;
+  try { await api('/api/chat/report', 'POST', { chat: S.cur.chat.id, msg: id, reason }); toast('گزارش برای مدیریت ارسال شد 🚩'); } catch (e) { toast(e.message); }
+}
+async function blockToggle() {
+  const on = !S.cur.blocked;
+  try { await api('/api/chat/block', 'POST', { id: S.cur.chat.other, on }); S.cur.blocked = on; render(); drawMsgs(); toast(on ? 'بلاک شد' : 'رفع بلاک شد'); } catch (e) { toast(e.message); }
+}
+function shareGrp() {
+  const link = `https://t.me/${S.me.bot}?start=grp_${S.cur.chat.code}`;
+  const u = 'https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent('بیا تو گروه «' + S.cur.chat.name + '» 💬');
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u, '_blank');
+}
+async function leaveGrp() { if (!confirm('از گروه خارج بشی؟')) return; try { await api('/api/chat/leave', 'POST', { chat: S.cur.chat.id }); openChats(); } catch (e) { toast(e.message); } }
+async function backChats() { try { await api('/api/chat/read', 'POST', { chat: S.cur.chat.id }); } catch { } openChats(); }
+
+// ---------- گزارش‌ها (مدیریت) ----------
+async function loadRp() {
+  try {
+    const r = await api('/api/admin/reports');
+    $('ap').innerHTML = r.items.length ? r.items.map(x => `<div class="card"><small>🚩 ${esc(x.reason || 'بدون دلیل')} · ${new Date(x.ts).toLocaleString('fa-IR')}</small><b>«${esc(x.text)}»</b><small>فرستنده: ${esc(x.tname || '؟')} <span dir="ltr">(${x.target})</span> · گزارش‌دهنده: ${esc(x.rname || '؟')}</small>
+      <div class="row"><button class="red" onclick="rp(${x.id},'del')">حذف پیام</button><button onclick="rp(${x.id},'mute')">بی‌صدا ۲۴س</button><button class="red" onclick="rp(${x.id},'ban')">بن</button><button onclick="rp(${x.id},'ok')">نادیده</button></div></div>`).join('') : '<p class="mu" style="text-align:center">گزارشی نیست 🎉</p>';
+  } catch (e) { toast(e.message); }
+}
+async function rp(id, act) { try { await api('/api/admin/reports', 'POST', { id, act }); toast('انجام شد'); loadRp(); } catch (e) { toast(e.message); } }
+async function mute(id, h) { try { await api('/api/admin/mute', 'POST', { id, hours: h }); toast('انجام شد'); loadPl(); } catch (e) { toast(e.message); } }
+
+// ---------- موسیقی پس‌زمینه ----------
+// اگه فایل music.mp3 رو تو پوشه public بذاری، همون پخش میشه؛ وگرنه یه آهنگ آرومِ ساخته‌شده با کد پخش میشه.
+const Mu = { on: false, ctx: null, timer: null, a: null, step: 0 };
+const muPref = () => { try { return localStorage.getItem('mu') !== '0'; } catch { return true; } };
+function musicStart() {
+  if (Mu.on) return; Mu.on = true; $('mu').textContent = '🎵';
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (AC) { Mu.ctx = Mu.ctx || new AC(); Mu.ctx.resume(); }
+  if (!Mu.a) { Mu.a = new Audio('/music.mp3'); Mu.a.loop = true; Mu.a.volume = 0.3; }
+  Mu.a.play().catch(() => { if (Mu.on && !Mu.timer) synth(); });
+}
+function synth() {
+  const c = Mu.ctx; if (!c) return;
+  const tone = (n, d, type, v) => {
+    const t = c.currentTime + 0.05, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.value = 261.63 * Math.pow(2, n / 12);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + d + 0.05);
+  };
+  const bass = [0, -7, -5, -7], pent = [0, 2, 4, 7, 9, 12, 14, 16];
+  Mu.timer = setInterval(() => {
+    const s = Mu.step++;
+    if (s % 8 === 0) tone(bass[(s / 8 | 0) % 4] - 12, 2, 'sine', 0.06);
+    if (Math.random() < 0.7) tone(pent[Math.floor(Math.random() * pent.length)], 0.9, 'triangle', 0.035);
+  }, 280);
+}
+function musicStop() {
+  Mu.on = false; clearInterval(Mu.timer); Mu.timer = null; $('mu').textContent = '🔇';
+  if (Mu.a) Mu.a.pause();
+  if (Mu.ctx) Mu.ctx.suspend();
+}
+function musicToggle() {
+  if (Mu.on) { musicStop(); try { localStorage.setItem('mu', '0'); } catch { } }
+  else { try { localStorage.setItem('mu', '1'); } catch { } musicStart(); }
+}
+if (muPref()) document.addEventListener('pointerdown', () => { if (muPref() && !Mu.on) musicStart(); }, { once: true });
+else $('mu').textContent = '🔇';
 
 load();
 </script>
