@@ -5,12 +5,13 @@ const AVATARS = ['😎', '🦁', '🐯', '🦊', '🐼', '🐲', '🦅', '🔥',
 const REF_REWARD = 2;
 const Q_TIME = 15000, REVEAL_TIME = 4000, Q_COUNT = 8, SEASON_MS = 30 * 86400000;
 const LEAGUES = [
-  { name: 'برنز', icon: '🥉', min: 0, win: 30, lose: 10 },
-  { name: 'نقره', icon: '🥈', min: 300, win: 28, lose: 14 },
-  { name: 'طلا', icon: '🥇', min: 700, win: 25, lose: 18 },
+  { name: 'برنز', icon: '🥉', min: 0, win: 30, lose: 15 },
+  { name: 'نقره', icon: '🥈', min: 300, win: 28, lose: 18 },
+  { name: 'طلا', icon: '🥇', min: 700, win: 25, lose: 20 },
   { name: 'الماس', icon: '💎', min: 1300, win: 22, lose: 22 },
   { name: 'افسانه‌ای', icon: '👑', min: 2600, win: 18, lose: 28 }
 ];
+const AI_COINS = [2, 4, 6], AI_ACC = [0.45, 0.7, 0.9], AI_CAP = [300, 700, 1300], AI_MULT = [0.4, 0.7, 1], AI_T = [[4000, 12000], [2500, 9000], [1200, 5000]];
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json' } });
 
 async function tg(env, method, body) {
@@ -47,7 +48,7 @@ export default {
       const u = await req.json().catch(() => null);
       const m = u && u.message;
       if (m && m.text && m.text.startsWith('/start')) {
-        const pm = /^\/start\s+(ref|room)_([A-Za-z0-9]{3,15})/.exec(m.text);
+        const pm = /^\/start\s+(ref|room|grp)_([A-Za-z0-9]{3,15})/.exec(m.text);
         const wurl = url.origin + '/' + (pm ? '?' + pm[1] + '=' + pm[2] : '');
         await tg(env, 'sendMessage', {
           chat_id: m.chat.id,
@@ -81,13 +82,19 @@ export default {
 export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.sql = ctx.storage.sql; this.env = env; this.cache = new Map(); this.rooms = new Map(); this.queue = new Map(); this.mmTimer = null;
+    this.sql = ctx.storage.sql; this.env = env; this.cache = new Map(); this.rooms = new Map(); this.queue = new Map(); this.mmTimer = null; this.users = new Map(); this.rl = new Map();
     this.sql.exec(`CREATE TABLE IF NOT EXISTS players(id TEXT PRIMARY KEY, name TEXT, avatar TEXT DEFAULT '😎', xp INTEGER DEFAULT 0, coins INTEGER DEFAULT 0, cups INTEGER DEFAULT 0, wins INTEGER DEFAULT 0, losses INTEGER DEFAULT 0, banned INTEGER DEFAULT 0, until INTEGER DEFAULT 0, created INTEGER, seen INTEGER)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS channels(username TEXT PRIMARY KEY, title TEXT)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT, q TEXT, o TEXT, c INTEGER)`);
     this.sql.exec(`CREATE INDEX IF NOT EXISTS qt ON questions(topic)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT)`);
-    for (const c of ['ref_by TEXT', 'ref_paid INTEGER DEFAULT 0', 'refs INTEGER DEFAULT 0', 'scup INTEGER DEFAULT 0']) { try { this.sql.exec(`ALTER TABLE players ADD COLUMN ${c}`); } catch { } }
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, name TEXT, code TEXT, owner TEXT, a TEXT, b TEXT, created INTEGER)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS members(chat INTEGER, uid TEXT, last INTEGER DEFAULT 0, PRIMARY KEY(chat,uid))`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS msgs(id INTEGER PRIMARY KEY AUTOINCREMENT, chat INTEGER, uid TEXT, text TEXT, ts INTEGER)`);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS mi ON msgs(chat,id)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS blocks(uid TEXT, target TEXT, PRIMARY KEY(uid,target))`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT, chat INTEGER, msg INTEGER, reporter TEXT, target TEXT, text TEXT, reason TEXT, ts INTEGER, done INTEGER DEFAULT 0)`);
+    for (const c of ['ref_by TEXT', 'ref_paid INTEGER DEFAULT 0', 'refs INTEGER DEFAULT 0', 'scup INTEGER DEFAULT 0', 'mute INTEGER DEFAULT 0']) { try { this.sql.exec(`ALTER TABLE players ADD COLUMN ${c}`); } catch { } }
   }
   q(sql, ...b) { return this.sql.exec(sql, ...b).toArray(); }
   pub(p) {
@@ -138,8 +145,9 @@ export class Hub extends DurableObject {
         this.sql.exec('UPDATE players SET ref_paid=1 WHERE id=?', uid);
         this.sql.exec('UPDATE players SET coins=coins+?, refs=refs+1 WHERE id=?', REF_REWARD, p.ref_by);
       }
-      return json({ player: this.pub(p), isAdmin: admin, missing, topics: TOPICS, avatars: AVATARS, reward: REF_REWARD, leagues: LEAGUES, bot: this.env.BOT_USERNAME, app: this.env.APP_NAME || '', link: `https://t.me/${this.env.BOT_USERNAME}?start=ref_${uid}` });
+      return json({ player: this.pub(p), isAdmin: admin, missing, topics: TOPICS, avatars: AVATARS, reward: REF_REWARD, unread: this.unreadTotal(uid), leagues: LEAGUES, bot: this.env.BOT_USERNAME, app: this.env.APP_NAME || '', link: `https://t.me/${this.env.BOT_USERNAME}?start=ref_${uid}` });
     }
+    if (path.startsWith('/api/chat/')) return this.chatApi(path.slice(10), uid, body, p, now);
     if (path === '/api/lb') {
       const top = this.q('SELECT id,name,avatar,cups,scup FROM players WHERE banned=0 AND scup>0 ORDER BY scup DESC, cups DESC LIMIT 50').map(x => ({ name: x.name, avatar: x.avatar, cups: x.cups, scup: x.scup, me: x.id === uid }));
       const mine = this.q('SELECT scup FROM players WHERE id=?', uid)[0].scup || 0;
@@ -156,6 +164,101 @@ export class Hub extends DurableObject {
     if (path.startsWith('/api/admin/')) return admin ? this.adminApi(path, req.method, url, body, now) : json({ error: 'forbidden' }, 403);
     return json({ error: 'not found' }, 404);
   }
+  // ---------- گفتگو ----------
+  push(uid, m) { for (const c of this.users.get(uid) || []) this.sendTo(c.ws, m); }
+  unreadTotal(uid) {
+    return this.q('SELECT COUNT(*) n FROM msgs m JOIN members x ON x.chat=m.chat AND x.uid=? WHERE m.id>x.last AND m.uid!=?', uid, uid)[0].n;
+  }
+  chatApi(op, uid, b, p, now) {
+    const mem = id => this.q('SELECT last FROM members WHERE chat=? AND uid=?', id, uid)[0];
+    const other = c => (c.a === uid ? c.b : c.a);
+    const info = c => {
+      if (c.kind === 'dm') { const o = other(c), u = this.q('SELECT name,avatar FROM players WHERE id=?', o)[0] || {}; return { id: c.id, kind: 'dm', name: u.name || 'کاربر', avatar: u.avatar || '👤', other: o }; }
+      return { id: c.id, kind: 'group', name: c.name, avatar: '👥', code: c.code, owner: c.owner === uid };
+    };
+    const blocked = (x, y) => this.q('SELECT 1 z FROM blocks WHERE uid=? AND target=?', x, y)[0];
+    if (op === 'list') {
+      const rows = this.q('SELECT c.*, m.last FROM chats c JOIN members m ON m.chat=c.id AND m.uid=?', uid), out = [];
+      for (const c of rows) {
+        const l = this.q('SELECT text,ts FROM msgs WHERE chat=? ORDER BY id DESC LIMIT 1', c.id)[0];
+        if (c.kind === 'dm' && !l) continue;
+        out.push({ ...info(c), last: l ? l.text.slice(0, 40) : '', ts: l ? l.ts : c.created, unread: this.q('SELECT COUNT(*) n FROM msgs WHERE chat=? AND id>? AND uid!=?', c.id, c.last, uid)[0].n });
+      }
+      return json({ chats: out.sort((x, y) => y.ts - x.ts) });
+    }
+    if (op === 'dm') {
+      const t = String(b.id || '').replace(/\D/g, '');
+      if (!t || t === uid) return json({ error: 'آیدی نامعتبره' }, 400);
+      if (!this.q('SELECT id FROM players WHERE id=?', t)[0]) return json({ error: 'کاربری با این آیدی پیدا نشد' }, 404);
+      if (blocked(t, uid)) return json({ error: 'این کاربر پیام نمی‌پذیره' }, 403);
+      const [x, y] = uid < t ? [uid, t] : [t, uid];
+      let c = this.q("SELECT * FROM chats WHERE kind='dm' AND a=? AND b=?", x, y)[0];
+      if (!c) { this.sql.exec("INSERT INTO chats(kind,a,b,created) VALUES('dm',?,?,?)", x, y, now); c = this.q("SELECT * FROM chats WHERE kind='dm' AND a=? AND b=?", x, y)[0]; }
+      for (const u of [uid, t]) this.sql.exec('INSERT OR IGNORE INTO members(chat,uid) VALUES(?,?)', c.id, u);
+      return json({ chat: info(c) });
+    }
+    if (op === 'group') {
+      const name = String(b.name || '').trim().slice(0, 30);
+      if (name.length < 2) return json({ error: 'اسم گروه خیلی کوتاهه' }, 400);
+      if (this.q("SELECT COUNT(*) n FROM chats WHERE kind='group' AND owner=?", uid)[0].n >= 5) return json({ error: 'حداکثر ۵ گروه می‌تونی بسازی' }, 400);
+      let code;
+      do { code = Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join(''); } while (this.q('SELECT 1 z FROM chats WHERE code=?', code)[0]);
+      this.sql.exec("INSERT INTO chats(kind,name,code,owner,created) VALUES('group',?,?,?,?)", name, code, uid, now);
+      const c = this.q('SELECT * FROM chats WHERE code=?', code)[0];
+      this.sql.exec('INSERT INTO members(chat,uid) VALUES(?,?)', c.id, uid);
+      return json({ chat: info(c) });
+    }
+    if (op === 'join') {
+      const c = this.q("SELECT * FROM chats WHERE kind='group' AND code=?", String(b.code || '').toUpperCase().trim())[0];
+      if (!c) return json({ error: 'گروهی با این کد پیدا نشد' }, 404);
+      if (!mem(c.id)) {
+        if (this.q('SELECT COUNT(*) n FROM members WHERE chat=?', c.id)[0].n >= 100) return json({ error: 'ظرفیت گروه پره' }, 400);
+        this.sql.exec('INSERT INTO members(chat,uid,last) VALUES(?,?,?)', c.id, uid, this.q('SELECT COALESCE(MAX(id),0) m FROM msgs WHERE chat=?', c.id)[0].m);
+      }
+      return json({ chat: info(c) });
+    }
+    if (op === 'block') {
+      const t = String(b.id || '').replace(/\D/g, '');
+      if (!t || t === uid) return json({ error: 'آیدی نامعتبره' }, 400);
+      if (b.on) this.sql.exec('INSERT OR IGNORE INTO blocks(uid,target) VALUES(?,?)', uid, t); else this.sql.exec('DELETE FROM blocks WHERE uid=? AND target=?', uid, t);
+      return json({ ok: true });
+    }
+    const cid = Number(b.chat), c = this.q('SELECT * FROM chats WHERE id=?', cid)[0];
+    if (!c || !mem(cid)) return json({ error: 'چت پیدا نشد' }, 404);
+    if (op === 'leave') { this.sql.exec('DELETE FROM members WHERE chat=? AND uid=?', cid, uid); return json({ ok: true }); }
+    if (op === 'read') { this.sql.exec('UPDATE members SET last=(SELECT COALESCE(MAX(id),0) FROM msgs WHERE chat=?) WHERE chat=? AND uid=?', cid, cid, uid); return json({ ok: true }); }
+    if (op === 'msgs') {
+      const rows = this.q('SELECT m.id,m.uid,m.text,m.ts,p.name,p.avatar FROM msgs m LEFT JOIN players p ON p.id=m.uid WHERE m.chat=? ORDER BY m.id DESC LIMIT 60', cid).reverse();
+      if (rows.length) this.sql.exec('UPDATE members SET last=? WHERE chat=? AND uid=?', rows[rows.length - 1].id, cid, uid);
+      const i = info(c);
+      return json({ chat: i, blocked: c.kind === 'dm' && !!blocked(uid, i.other), msgs: rows.map(x => ({ id: x.id, me: x.uid === uid, name: x.name || '؟', avatar: x.avatar || '👤', text: x.text, ts: x.ts })) });
+    }
+    if (op === 'send') {
+      if ((p.mute || 0) > now) return json({ error: 'چت شما توسط مدیریت محدود شده' }, 403);
+      const text = String(b.text || '').trim().slice(0, 300);
+      if (!text) return json({ error: 'پیام خالیه' }, 400);
+      if (now - (this.rl.get(uid) || 0) < 1000) return json({ error: 'آروم‌تر! چند لحظه صبر کن' }, 429);
+      if (c.kind === 'dm' && (blocked(other(c), uid) || blocked(uid, other(c)))) return json({ error: 'ارسال پیام ممکن نیست' }, 403);
+      this.rl.set(uid, now);
+      this.sql.exec('INSERT INTO msgs(chat,uid,text,ts) VALUES(?,?,?,?)', cid, uid, text, now);
+      const id = this.q('SELECT MAX(id) i FROM msgs WHERE chat=?', cid)[0].i;
+      this.sql.exec('UPDATE members SET last=? WHERE chat=? AND uid=?', id, cid, uid);
+      this.sql.exec('DELETE FROM msgs WHERE chat=? AND id<?', cid, id - 500);
+      for (const x of this.q('SELECT uid FROM members WHERE chat=?', cid)) if (x.uid !== uid) this.push(x.uid, { t: 'cm', chat: cid, cn: c.kind === 'dm' ? p.name : c.name, m: { id, me: false, name: p.name, avatar: p.avatar, text, ts: now } });
+      return json({ m: { id, me: true, name: p.name, avatar: p.avatar, text, ts: now } });
+    }
+    if (op === 'report') {
+      const m = this.q('SELECT * FROM msgs WHERE id=? AND chat=?', Number(b.msg), cid)[0];
+      if (!m || m.uid === uid) return json({ error: 'پیام نامعتبره' }, 400);
+      if (this.q('SELECT 1 z FROM reports WHERE msg=? AND reporter=?', m.id, uid)[0]) return json({ error: 'قبلاً گزارش دادی' }, 400);
+      const reason = String(b.reason || '').slice(0, 60);
+      this.sql.exec('INSERT INTO reports(chat,msg,reporter,target,text,reason,ts) VALUES(?,?,?,?,?,?,?)', cid, m.id, uid, m.uid, m.text, reason, now);
+      tg(this.env, 'sendMessage', { chat_id: Number(this.env.ADMIN_ID), text: `🚩 گزارش جدید\nدلیل: ${reason || '-'}\nپیام: ${m.text.slice(0, 100)}\nآیدی فرستنده: ${m.uid}\n(پنل مدیریت ← گزارش‌ها)` });
+      return json({ ok: true });
+    }
+    return json({ error: 'not found' }, 404);
+  }
+
   // ---------- فصل و رتبه‌بندی ----------
   season() {
     const now = Date.now(), s = this.q("SELECT v FROM settings WHERE k='season'")[0];
@@ -209,6 +312,7 @@ export class Hub extends DurableObject {
       if (!admin && (p.banned || p.until > Date.now())) return this.sendTo(c.ws, { t: 'err', msg: 'حساب شما محدود شده', fatal: true });
       if (!admin && (await this.missing(uid)).length) return this.sendTo(c.ws, { t: 'err', msg: 'اول عضو چنل‌ها شو', fatal: true });
       c.uid = uid;
+      (this.users.get(uid) || this.users.set(uid, new Set()).get(uid)).add(c);
       this.queueDel(uid);
       this.sendTo(c.ws, { t: 'ready' });
       for (const r of this.rooms.values()) {
@@ -238,6 +342,7 @@ export class Hub extends DurableObject {
       return this.resync(c, r);
     }
     if (m.t === 'queue') { if (!c.room) this.queueAdd(c); return; }
+    if (m.t === 'ai') { if (!c.room) this.startBotGame(c, 'ai', Math.min(2, Math.max(0, Number(m.lvl) || 0))); return; }
     if (m.t === 'unqueue') { this.queueDel(c.uid); return; }
     const r = c.room;
     if (!r) return;
@@ -279,6 +384,8 @@ export class Hub extends DurableObject {
     c.room = null;
   }
   onClose(c) {
+    const us = this.users.get(c.uid);
+    if (us) { us.delete(c); if (!us.size) this.users.delete(c.uid); }
     const qe = this.queue.get(c.uid);
     if (qe && qe.c === c) this.queueDel(c.uid);
     const r = c.room;
@@ -321,27 +428,34 @@ export class Hub extends DurableObject {
       const a = list[i], b = list[i + 1];
       if (used.has(a.c.uid) || used.has(b.c.uid)) continue;
       const w = Math.max(now - a.since, now - b.since) / 1000;
-      if (Math.abs(a.cups - b.cups) <= 200 + w * 40) { used.add(a.c.uid); used.add(b.c.uid); this.startRnd([a.c, b.c], false); }
+      if (Math.abs(a.cups - b.cups) <= 200 + w * 40) { used.add(a.c.uid); used.add(b.c.uid); this.startRnd([a.c, b.c]); }
     }
-    for (const e of list) if (!used.has(e.c.uid) && now - e.since >= 10000) { used.add(e.c.uid); this.startRnd([e.c], true); }
+    for (const e of list) if (!used.has(e.c.uid) && now - e.since >= 10000) { used.add(e.c.uid); this.startBotGame(e.c, 'rnd', 1); }
   }
-  startRnd(cs, bot) {
+  startRnd(cs) {
     cs.forEach(c => this.queueDel(c.uid));
-    const r = this.newRoom({ kind: 'rnd', anon: true, bot, rewarded: true });
+    const r = this.newRoom({ kind: 'rnd', anon: true, rewarded: true });
     cs.forEach((c, i) => this.addPlayer(r, c, 'p' + (i + 1)));
-    if (bot) r.players.set('bot', { uid: 'bot', id: 'p2', name: 'ربات', avatar: '🤖', score: 0, ok: 0, gain: 0, ws: null, bot: true });
-    const hs = [...r.players.values()].filter(p => !p.bot), cup = p => this.q('SELECT cups FROM players WHERE id=?', p.uid)[0].cups;
-    for (const p of hs) {
-      const o = hs.find(x => x !== p);
-      this.sendTo(p.ws, { t: 'matched', bot: !!bot, opp: this.lg(o ? cup(o) : cup(p)) });
-    }
+    const hs = [...r.players.values()], cup = p => this.q('SELECT cups FROM players WHERE id=?', p.uid)[0].cups;
+    for (const p of hs) this.sendTo(p.ws, { t: 'matched', bot: false, ai: -1, opp: this.lg(cup(hs.find(x => x !== p))) });
+    this.begin(r, hs, 2500);
+  }
+  startBotGame(c, kind, lvl) {
+    this.queueDel(c.uid);
+    const r = this.newRoom({ kind, anon: kind === 'rnd', bot: true, lvl, rewarded: true });
+    this.addPlayer(r, c, 'p1');
+    r.players.set('bot', { uid: 'bot', id: 'p2', name: kind === 'ai' ? 'هوش مصنوعی' : 'ربات', avatar: '🤖', score: 0, ok: 0, gain: 0, ws: null, bot: true });
+    this.sendTo(c.ws, { t: 'matched', bot: true, ai: kind === 'ai' ? lvl : -1, opp: 0 });
+    this.begin(r, [r.players.get(c.uid)], kind === 'ai' ? 1500 : 2500);
+  }
+  begin(r, hs, ms) {
     r.qs = this.pickQs(7);
     if (!r.qs.length) { this.bc(r, { t: 'err', msg: 'هنوز سؤالی تو بانک نیست' }); hs.forEach(p => { p.conn.room = null; }); this.rooms.delete(r.code); return; }
     r.state = 'playing';
     r.timer = setTimeout(() => {
       if (hs.some(p => !p.ws)) { this.bc(r, { t: 'err', msg: 'حریف قطع شد، دوباره جستجو کن' }); hs.forEach(p => { if (p.conn.room === r) p.conn.room = null; }); this.rooms.delete(r.code); return; }
       this.nextQ(r);
-    }, 2500);
+    }, ms);
   }
   pickQs(n) {
     const topics = this.q('SELECT topic, COUNT(*) c FROM questions GROUP BY topic'), used = [], out = [];
@@ -361,9 +475,10 @@ export class Hub extends DurableObject {
     r.phase = 'q'; r.startAt = Date.now(); r.ans = {}; r.helped = {};
     const q = r.qs[r.n];
     if (r.bot) {
-      const h = [...r.players.values()].find(p => !p.bot), pc = [0.5, 0.6, 0.7, 0.8, 0.88][this.lg(this.q('SELECT cups FROM players WHERE id=?', h.uid)[0].cups)];
+      const h = [...r.players.values()].find(p => !p.bot), tr = AI_T[r.kind === 'ai' ? r.lvl : 1];
+      const acc = r.kind === 'ai' ? AI_ACC[r.lvl] : [0.5, 0.6, 0.7, 0.8, 0.88][this.lg(this.q('SELECT cups FROM players WHERE id=?', h.uid)[0].cups)];
       const wrong = [0, 1, 2, 3].filter(i => i !== q.a);
-      r.ans.bot = { i: Math.random() < pc ? q.a : wrong[Math.floor(Math.random() * 3)], t: 2500 + Math.random() * 9000 };
+      r.ans.bot = { i: Math.random() < acc ? q.a : wrong[Math.floor(Math.random() * 3)], t: tr[0] + Math.random() * (tr[1] - tr[0]) };
     }
     r.curMsg = { t: 'q', n: r.n + 1, total: r.qs.length, topic: q.topic, text: q.q, opts: q.o, ms: Q_TIME };
     this.bc(r, r.curMsg);
@@ -391,25 +506,30 @@ export class Hub extends DurableObject {
   }
   finish(r) {
     r.state = 'done'; r.phase = 'end';
-    const list = [...r.players.values()].sort((a, b) => b.score - a.score), top = list[0].score, L = x => Math.floor(Math.sqrt(x / 50)) + 1, out = [], cupD = {};
-    const hs = list.filter(p => !p.bot);
-    if (r.kind === 'rnd' && !r.bot && hs.length === 2 && hs[0].score !== hs[1].score) {
-      const [w, l] = hs, wr = this.q('SELECT cups FROM players WHERE id=?', w.uid)[0], lr = this.q('SELECT cups FROM players WHERE id=?', l.uid)[0];
-      cupD[w.uid] = LEAGUES[this.lg(wr.cups)].win;
-      cupD[l.uid] = -Math.min(LEAGUES[this.lg(lr.cups)].lose, lr.cups);
+    const list = [...r.players.values()].sort((a, b) => b.score - a.score), top = list[0].score, L = x => Math.floor(Math.sqrt(x / 50)) + 1, out = [], cupD = {}, capped = {};
+    const hs = list.filter(p => !p.bot), cupsOf = p => this.q('SELECT cups FROM players WHERE id=?', p.uid)[0].cups;
+    const tie = list.length === 2 && list[0].score === list[1].score;
+    if (r.kind === 'rnd' && !r.bot && hs.length === 2 && !tie) {
+      const [w, l] = hs, wc = cupsOf(w), lc = cupsOf(l);
+      cupD[w.uid] = LEAGUES[this.lg(wc)].win;
+      cupD[l.uid] = -Math.min(LEAGUES[this.lg(lc)].lose, lc);
+    } else if (r.bot && hs.length === 1 && !tie) {
+      const h = hs[0], bt = list.find(p => p.bot), hc = cupsOf(h), LG = LEAGUES[this.lg(hc)], lv = r.kind === 'ai' ? r.lvl : 1;
+      if (h.score > bt.score) { if (hc < AI_CAP[lv]) cupD[h.uid] = Math.round(LG.win * AI_MULT[lv]); else capped[h.uid] = true; }
+      else cupD[h.uid] = -Math.min(LG.lose, hc);
     }
     for (const p of list) {
-      const info = { id: p.id, name: p.name, avatar: p.avatar, score: p.score, xp: 0, coins: 0, win: false, level: 0, up: false, cups: 0, cupsTotal: null, league: 0, lUp: 0 };
+      const info = { id: p.id, name: p.name, avatar: p.avatar, score: p.score, xp: 0, coins: 0, win: false, level: 0, up: false, cups: 0, cupsTotal: null, league: 0, lUp: 0, capped: !!capped[p.uid] };
       if (!p.bot && r.rewarded) {
-        const win = top > 0 && p.score === top, b = this.q('SELECT xp,cups,scup FROM players WHERE id=?', p.uid)[0];
-        const xp = 10 + p.ok * 5 + (win ? 20 : 0), coins = win ? (r.bot ? 2 : 4) : (r.bot ? 0 : 1), d = cupD[p.uid] || 0;
+        const win = top > 0 && p.score === top && !(r.bot && tie), b = this.q('SELECT xp,cups,scup FROM players WHERE id=?', p.uid)[0];
+        const xp = 10 + p.ok * 5 + (win ? 20 : 0), coins = win ? (r.kind === 'ai' ? AI_COINS[r.lvl] : r.bot ? 2 : 4) : (r.bot ? 0 : 1), d = cupD[p.uid] || 0;
         const nc = Math.max(0, b.cups + d), ns = Math.max(0, (b.scup || 0) + d);
         this.sql.exec('UPDATE players SET xp=xp+?, coins=coins+?, wins=wins+?, losses=losses+?, cups=?, scup=? WHERE id=?', xp, coins, win ? 1 : 0, win ? 0 : 1, nc, ns, p.uid);
         Object.assign(info, { xp, coins, win, level: L(b.xp + xp), up: L(b.xp + xp) > L(b.xp), cups: nc - b.cups, cupsTotal: nc, league: this.lg(nc), lUp: this.lg(nc) - this.lg(b.cups) });
       }
       out.push(info);
     }
-    r.end = { t: 'end', kind: r.kind, bot: r.bot, players: out, rewarded: !!r.rewarded };
+    r.end = { t: 'end', kind: r.kind, bot: !!r.bot, lvl: r.lvl, players: out, rewarded: !!r.rewarded };
     this.bc(r, r.end);
     setTimeout(() => this.rooms.delete(r.code), 120000);
   }
@@ -457,9 +577,26 @@ export class Hub extends DurableObject {
       }
       if (m === 'DELETE') { this.sql.exec('DELETE FROM channels WHERE username=?', '@' + seg[1]); return json({ ok: true }); }
     }
+    if (r === 'reports') {
+      if (m === 'GET') return json({ items: this.q('SELECT r.*, pt.name tname, pr.name rname FROM reports r LEFT JOIN players pt ON pt.id=r.target LEFT JOIN players pr ON pr.id=r.reporter WHERE r.done=0 ORDER BY r.id DESC LIMIT 30') });
+      if (m === 'POST') {
+        const rp = this.q('SELECT * FROM reports WHERE id=?', Number(b.id))[0];
+        if (!rp) return json({ error: 'پیدا نشد' }, 404);
+        if (b.act === 'del') this.sql.exec('DELETE FROM msgs WHERE id=?', rp.msg);
+        if (b.act === 'mute') this.sql.exec('UPDATE players SET mute=? WHERE id=?', now + 86400000, rp.target);
+        if (b.act === 'ban' && rp.target !== String(this.env.ADMIN_ID)) this.sql.exec('UPDATE players SET banned=1 WHERE id=?', rp.target);
+        this.sql.exec('UPDATE reports SET done=1 WHERE id=?', rp.id);
+        return json({ ok: true });
+      }
+    }
+    if (r === 'mute' && m === 'POST') {
+      const h = Number(b.hours);
+      this.sql.exec('UPDATE players SET mute=? WHERE id=?', h > 0 ? now + h * 3600000 : 0, String(b.id));
+      return json({ ok: true });
+    }
     if (r === 'players' && m === 'GET') {
       const s = url.searchParams.get('q') || '';
-      return json({ items: this.q('SELECT id,name,xp,cups,coins,banned,until FROM players WHERE name LIKE ? OR id=? ORDER BY seen DESC LIMIT 20', '%' + s + '%', s), total: this.q('SELECT COUNT(*) n FROM players')[0].n });
+      return json({ items: this.q('SELECT id,name,xp,cups,coins,banned,until,mute FROM players WHERE name LIKE ? OR id=? ORDER BY seen DESC LIMIT 20', '%' + s + '%', s), total: this.q('SELECT COUNT(*) n FROM players')[0].n });
     }
     if (r === 'coins' && m === 'POST') {
       const id = String(b.id || '').replace(/\D/g, ''), n = Math.trunc(Number(b.amount));
